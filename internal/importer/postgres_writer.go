@@ -39,7 +39,10 @@ func (pw *PostgresWriter) WriteData(tableName string, data map[string]interface{
 	}
 
 	// Wrap the table name in double quotes to preserve case
-	query := fmt.Sprintf(`INSERT INTO "%s" (%s) VALUES (%s)`, tableName, columns, values)
+	// Newer apps (Radarr 7, Prowlarr 3) declare "Id" as GENERATED ALWAYS AS
+	// IDENTITY, which rejects the ids we carry over from SQLite unless told
+	// otherwise. The clause is a no-op for serial columns.
+	query := fmt.Sprintf(`INSERT INTO "%s" (%s) OVERRIDING SYSTEM VALUE VALUES (%s)`, tableName, columns, values)
 	_, err := pw.db.Exec(query, args...)
 	if err != nil {
 		return fmt.Errorf("failed to write data to PostgreSQL: %w", err)
@@ -78,6 +81,20 @@ func (pw *PostgresWriter) GetTables() ([]string, error) {
 	}
 
 	return tables, nil
+}
+
+// HasColumn reports whether a table in the public schema has the given column.
+func (pw *PostgresWriter) HasColumn(tableName, columnName string) (bool, error) {
+	var exists bool
+	err := pw.db.QueryRow(`
+		SELECT EXISTS (
+			SELECT 1 FROM information_schema.columns
+			WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2
+		)`, tableName, columnName).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("failed to look up column %s of table %s: %w", columnName, tableName, err)
+	}
+	return exists, nil
 }
 
 func (pw *PostgresWriter) UpdateSequence(tableName, columnName string) error {
