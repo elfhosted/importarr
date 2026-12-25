@@ -28,11 +28,11 @@ func (sr *SQLiteReader) Close() error {
 	return nil
 }
 
-// HasTable reports whether the SQLite database has the given table. SQLite
-// compares table names case-insensitively, so this does too.
+// HasTable reports whether the SQLite database has the given table or view.
+// SQLite compares names case-insensitively, so this does too.
 func (sr *SQLiteReader) HasTable(tableName string) (bool, error) {
 	var n int
-	err := sr.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE`, tableName).Scan(&n)
+	err := sr.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE`, tableName).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("failed to look up table: %w", err)
 	}

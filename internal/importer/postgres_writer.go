@@ -83,18 +83,29 @@ func (pw *PostgresWriter) GetTables() ([]string, error) {
 	return tables, nil
 }
 
-// HasColumn reports whether a table in the public schema has the given column.
-func (pw *PostgresWriter) HasColumn(tableName, columnName string) (bool, error) {
-	var exists bool
-	err := pw.db.QueryRow(`
-		SELECT EXISTS (
-			SELECT 1 FROM information_schema.columns
-			WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2
-		)`, tableName, columnName).Scan(&exists)
+// SequenceColumns lists the columns of a table that take their values from a
+// sequence, whether serial or identity.
+func (pw *PostgresWriter) SequenceColumns(tableName string) ([]string, error) {
+	rows, err := pw.db.Query(`
+		SELECT column_name
+		FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name = $1
+		  AND pg_get_serial_sequence(format('%I.%I', table_schema, table_name), column_name) IS NOT NULL
+	`, tableName)
 	if err != nil {
-		return false, fmt.Errorf("failed to look up column %s of table %s: %w", columnName, tableName, err)
+		return nil, fmt.Errorf("failed to query sequence columns of table %s: %w", tableName, err)
 	}
-	return exists, nil
+	defer rows.Close()
+
+	var columns []string
+	for rows.Next() {
+		var column string
+		if err := rows.Scan(&column); err != nil {
+			return nil, fmt.Errorf("failed to scan column name: %w", err)
+		}
+		columns = append(columns, column)
+	}
+	return columns, rows.Err()
 }
 
 func (pw *PostgresWriter) UpdateSequence(tableName, columnName string) error {

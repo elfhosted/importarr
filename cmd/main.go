@@ -38,6 +38,7 @@ func main() {
     // them, but exit non-zero at the end: a partial import must not be taken
     // for a finished one.
     failures := 0
+    matched := 0
     for _, table := range tables {
         log.Printf("Processing table: %s", table)
 
@@ -52,6 +53,7 @@ func main() {
             log.Printf("Skipping table %s: not in the SQLite database", table)
             continue
         }
+        matched++
 
         // Read data from SQLite
         data, err := sqliteReader.ReadData(table)
@@ -69,20 +71,25 @@ func main() {
             }
         }
 
-        // Update the sequence for the table (VersionInfo has no Id)
-        hasID, err := postgresWriter.HasColumn(table, "Id")
+        // Move the table's sequences past the imported values
+        columns, err := postgresWriter.SequenceColumns(table)
         if err != nil {
-            log.Printf("Failed to check table %s for an Id column: %v", table, err)
+            log.Printf("Failed to find the sequences of table %s: %v", table, err)
             failures++
             continue
         }
-        if !hasID {
-            continue
+        for _, column := range columns {
+            if err := postgresWriter.UpdateSequence(table, column); err != nil {
+                log.Printf("Failed to update sequence for table %s: %v", table, err)
+                failures++
+            }
         }
-        if err := postgresWriter.UpdateSequence(table, "Id"); err != nil {
-            log.Printf("Failed to update sequence for table %s: %v", table, err)
-            failures++
-        }
+    }
+
+    // A wrong path makes SQLite create an empty database, where every table
+    // looks like one the app has added since
+    if matched == 0 {
+        log.Fatalf("Data import failed: the SQLite database has none of the PostgreSQL tables")
     }
 
     if failures > 0 {
