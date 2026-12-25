@@ -39,7 +39,10 @@ func (pw *PostgresWriter) WriteData(tableName string, data map[string]interface{
 	}
 
 	// Wrap the table name in double quotes to preserve case
-	query := fmt.Sprintf(`INSERT INTO "%s" (%s) VALUES (%s)`, tableName, columns, values)
+	// Newer apps (Radarr 7, Prowlarr 3) declare "Id" as GENERATED ALWAYS AS
+	// IDENTITY, which rejects the ids we carry over from SQLite unless told
+	// otherwise. The clause is a no-op for serial columns.
+	query := fmt.Sprintf(`INSERT INTO "%s" (%s) OVERRIDING SYSTEM VALUE VALUES (%s)`, tableName, columns, values)
 	_, err := pw.db.Exec(query, args...)
 	if err != nil {
 		return fmt.Errorf("failed to write data to PostgreSQL: %w", err)
@@ -78,6 +81,31 @@ func (pw *PostgresWriter) GetTables() ([]string, error) {
 	}
 
 	return tables, nil
+}
+
+// SequenceColumns lists the columns of a table that take their values from a
+// sequence, whether serial or identity.
+func (pw *PostgresWriter) SequenceColumns(tableName string) ([]string, error) {
+	rows, err := pw.db.Query(`
+		SELECT column_name
+		FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name = $1
+		  AND pg_get_serial_sequence(format('%I.%I', table_schema, table_name), column_name) IS NOT NULL
+	`, tableName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query sequence columns of table %s: %w", tableName, err)
+	}
+	defer rows.Close()
+
+	var columns []string
+	for rows.Next() {
+		var column string
+		if err := rows.Scan(&column); err != nil {
+			return nil, fmt.Errorf("failed to scan column name: %w", err)
+		}
+		columns = append(columns, column)
+	}
+	return columns, rows.Err()
 }
 
 func (pw *PostgresWriter) UpdateSequence(tableName, columnName string) error {
